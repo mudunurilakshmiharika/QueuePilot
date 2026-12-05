@@ -25,7 +25,8 @@ const api = axios.create({
 
 // Attach authentication token
 api.interceptors.request.use(config => {
-  const token = localStorage.getItem('qp_token');
+
+  const token = sessionStorage.getItem('qp_token');
 
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
