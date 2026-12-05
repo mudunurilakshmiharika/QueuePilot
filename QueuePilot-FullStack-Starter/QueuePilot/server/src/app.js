@@ -18,12 +18,25 @@ import {
 
 const app = express();
 
+// Allowed frontend origins
+const allowedOrigins = [
+  'https://queueview.netlify.app',
+  'http://localhost:5173',
+  ...(process.env.CLIENT_URL || '')
+    .split(',')
+    .map(origin => origin.trim())
+    .filter(Boolean)
+];
+
+const uniqueOrigins = [...new Set(allowedOrigins)];
+
 app.use(helmet());
 
+// CORS configuration for API requests
 app.use(cors({
-  origin: (process.env.CLIENT_URL || 'http://localhost:5173')
-    .split(',')
-    .map(s => s.trim())
+  origin: uniqueOrigins,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization']
 }));
 
 app.use(express.json({ limit: '1mb' }));
