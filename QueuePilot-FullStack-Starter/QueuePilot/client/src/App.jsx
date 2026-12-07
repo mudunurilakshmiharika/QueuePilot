@@ -12,6 +12,7 @@ import {
 import {
   Activity,
   ArrowRight,
+  Bell,
   CalendarDays,
   CheckCircle2,
   Clock3,
@@ -880,27 +881,61 @@ function BusinessPage() {
 
 // CUSTOMER DASHBOARD
 
+
 function CustomerDashboard() {
   const { user } = useAuth();
 
   const [items, setItems] = useState([]);
   const [error, setError] = useState('');
+  const [notifications, setNotifications] = useState([]);
 
+  const [permission, setPermission] = useState(
+    'Notification' in window
+      ? Notification.permission
+      : 'unsupported'
+  );
+
+  // Load customer appointments
   async function load() {
     try {
       const r = await api.get('/appointments/mine');
-      setItems(r.data.appointments);
+      const appointments = r.data.appointments || [];
+
+      setItems(appointments);
+      setError('');
+
+      return appointments;
     } catch (e) {
-      setError(e.response?.data?.message || 'Please sign in.');
+      setError(
+        e.response?.data?.message || 'Please sign in.'
+      );
+
+      return [];
     }
   }
 
+  // Load appointments initially
   useEffect(() => {
     load();
   }, []);
 
+  // Enable browser notifications
+  async function enableBrowserNotifications() {
+    if (!('Notification' in window)) {
+      setPermission('unsupported');
+      return;
+    }
+
+    try {
+      const result = await Notification.requestPermission();
+      setPermission(result);
+    } catch {
+      setError('Could not enable browser notifications.');
+    }
+  }
+
+  // Listen for real-time updates
   useEffect(() => {
-    // UPDATED: sessionStorage instead of localStorage
     const token = sessionStorage.getItem('qp_token');
 
     if (!token) return;
@@ -909,16 +944,72 @@ function CustomerDashboard() {
       auth: { token }
     });
 
-    s.on('appointment-updated', load);
+    async function handleAppointmentUpdate(event) {
+      const appointments = await load();
+
+      // Notify only when the business calls the customer
+      if (event?.status !== 'called') return;
+
+      const appointment = appointments.find(
+        a => String(a._id) === String(event.appointmentId)
+      );
+
+      if (!appointment) return;
+
+      const title = 'Your turn is here!';
+
+      const message =
+        `Your queue number #${appointment.tokenNumber} ` +
+        `at ${appointment.business?.name || 'the business'} ` +
+        'has been called. Please proceed to the counter.';
+
+      const notification = {
+        id: `${event.appointmentId}-${Date.now()}`,
+        title,
+        message,
+        time: new Date().toLocaleTimeString()
+      };
+
+      // In-app notification
+      setNotifications(previous => [
+        notification,
+        ...previous
+      ].slice(0, 5));
+
+      // Browser notification
+      if (
+        'Notification' in window &&
+        Notification.permission === 'granted'
+      ) {
+        const browserNotification = new Notification(title, {
+          body: message,
+          icon: '/favicon.ico',
+          tag: String(event.appointmentId)
+        });
+
+        browserNotification.onclick = () => {
+          window.focus();
+          browserNotification.close();
+        };
+      }
+    }
+
+    s.on('appointment-updated', handleAppointmentUpdate);
+
     s.on('queue-updated', load);
 
-    return () => s.disconnect();
+    return () => {
+      s.off('appointment-updated', handleAppointmentUpdate);
+      s.off('queue-updated', load);
+      s.disconnect();
+    };
   }, []);
 
+  // Cancel appointment
   async function cancel(id) {
     try {
       await api.patch(`/appointments/${id}/cancel`);
-      load();
+      await load();
     } catch (e) {
       setError(e.response?.data?.message || 'Could not cancel.');
     }
@@ -926,6 +1017,7 @@ function CustomerDashboard() {
 
   return (
     <main className="section narrow">
+
       <div className="section-heading">
         <div>
           <span className="eyebrow">CUSTOMER SPACE</span>
@@ -933,53 +1025,126 @@ function CustomerDashboard() {
           <p>Your appointments and queue status.</p>
         </div>
 
-        <Link to="/" className="button secondary">
-          Book a service
-        </Link>
+        <div style={{
+          display: 'flex',
+          gap: 10,
+          flexWrap: 'wrap'
+        }}>
+          <Link to="/" className="button secondary">
+            Book a service
+          </Link>
+
+          {permission === 'default' && (
+            <button
+              className="button primary"
+              onClick={enableBrowserNotifications}
+            >
+              <Bell size={16} />
+              Enable notifications
+            </button>
+          )}
+
+          {permission === 'granted' && (
+            <span className="status serving">
+              Browser notifications enabled
+            </span>
+          )}
+        </div>
       </div>
 
       {error && <div className="alert">{error}</div>}
 
-      {items.length
-        ? items.map(a => (
-            <div className="appointment-card" key={a._id}>
-              <div>
-                <span className="eyebrow">
-                  {a.business?.category} · {a.appointmentDate}
-                </span>
+      {/* IN-APP NOTIFICATIONS */}
 
-                <h3>{a.business?.name}</h3>
+      {notifications.length > 0 && (
+        <div style={{ marginBottom: 24 }}>
+          <h3>
+            <Bell size={18} /> Notifications
+          </h3>
 
-                <p>
-                  {a.service?.name} · Token #{a.tokenNumber}
-                </p>
+          {notifications.map(n => (
+            <div
+              key={n.id}
+              style={{
+                padding: 16,
+                marginBottom: 10,
+                borderRadius: 12,
+                border: '1px solid #b7e4c7',
+                background: '#f0fff4'
+              }}
+            >
+              <div style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                gap: 10
+              }}>
+                <strong>{n.title}</strong>
+
+                <button
+                  className="text-action"
+                  onClick={() => setNotifications(
+                    previous => previous.filter(
+                      item => item.id !== n.id
+                    )
+                  )}
+                >
+                  Dismiss
+                </button>
               </div>
 
-              <div className="appointment-side">
-                <span className={`status ${a.status}`}>
-                  {a.status}
-                </span>
+              <p>{n.message}</p>
 
-                {a.status === 'waiting' && (
-                  <button
-                    className="text-action"
-                    onClick={() => cancel(a._id)}
-                  >
-                    Cancel booking
-                  </button>
-                )}
-              </div>
-
-              <div className="wait-line">
-                Estimated wait: about {a.estimatedWaitMinutes} minutes
-              </div>
+              <small>{n.time}</small>
             </div>
-          ))
-        : !error && (
-            <div className="empty">
-              No appointments yet. <Link to="/">Explore providers</Link>
+          ))}
+        </div>
+      )}
+
+      {/* CUSTOMER APPOINTMENTS */}
+
+      {items.length ? (
+        items.map(a => (
+          <div className="appointment-card" key={a._id}>
+            <div>
+              <span className="eyebrow">
+                {a.business?.category} · {a.appointmentDate}
+              </span>
+
+              <h3>{a.business?.name}</h3>
+
+              <p>
+                {a.service?.name} · Token #{a.tokenNumber}
+              </p>
             </div>
-          )}
+
+            <div className="appointment-side">
+              <span className={`status ${a.status}`}>
+                {a.status}
+              </span>
+
+              {a.status === 'waiting' && (
+                <button
+                  className="text-action"
+                  onClick={() => cancel(a._id)}
+                >
+                  Cancel booking
+                </button>
+              )}
+            </div>
+
+            <div className="wait-line">
+              Estimated wait: about {a.estimatedWaitMinutes} minutes
+            </div>
+          </div>
+        ))
+      ) : (
+        !error && (
+          <div className="empty">
+            No appointments yet. <Link to="/">Explore providers</Link>
+          </div>
+        )
+      )}
+
     </main>
   );
 }
