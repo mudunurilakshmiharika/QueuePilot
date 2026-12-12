@@ -1,5 +1,11 @@
 
-import { createContext, useContext, useEffect, useState } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState
+} from 'react';
+
 import api from './api';
 
 const AuthContext = createContext(null);
@@ -8,7 +14,9 @@ export function AuthProvider({ children }) {
 
   const [user, setUser] = useState(() => {
     try {
-      return JSON.parse(sessionStorage.getItem('qp_user') || 'null');
+      return JSON.parse(
+        sessionStorage.getItem('qp_user') || 'null'
+      );
     } catch {
       return null;
     }
@@ -41,15 +49,50 @@ export function AuthProvider({ children }) {
     save(data.user);
   }
 
-  function logout() {
-    sessionStorage.removeItem('qp_token');
-    sessionStorage.removeItem('qp_user');
+  // Disconnect only this device from the logged-in account
+  async function logout() {
 
-    setUser(null);
+    try {
+      const token = sessionStorage.getItem('qp_token');
+
+      if (
+        token &&
+        'serviceWorker' in navigator &&
+        'PushManager' in window
+      ) {
+        const registration =
+          await navigator.serviceWorker.getRegistration();
+
+        const subscription =
+          await registration?.pushManager.getSubscription();
+
+        if (subscription) {
+          await api.post('/notifications/unsubscribe', {
+            endpoint: subscription.endpoint
+          });
+        }
+      }
+
+    } catch (error) {
+      console.error(
+        'Device notification cleanup failed:',
+        error
+      );
+
+    } finally {
+      // Keep the browser subscription active.
+      // A subsequent login can register it to the new account.
+      sessionStorage.removeItem('qp_token');
+      sessionStorage.removeItem('qp_user');
+
+      setUser(null);
+    }
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout }}>
+    <AuthContext.Provider
+      value={{ user, loading, login, logout }}
+    >
       {children}
     </AuthContext.Provider>
   );
