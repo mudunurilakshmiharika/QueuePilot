@@ -882,12 +882,14 @@ function BusinessPage() {
 // CUSTOMER DASHBOARD
 
 
+
 function CustomerDashboard() {
   const { user } = useAuth();
 
   const [items, setItems] = useState([]);
   const [error, setError] = useState('');
   const [notifications, setNotifications] = useState([]);
+  const [pushEnabled, setPushEnabled] = useState(false);
 
   const [permission, setPermission] = useState(
     'Notification' in window
@@ -895,7 +897,7 @@ function CustomerDashboard() {
       : 'unsupported'
   );
 
-  // Load customer appointments
+  // LOAD CUSTOMER APPOINTMENTS
   async function load() {
     try {
       const r = await api.get('/appointments/mine');
@@ -914,41 +916,201 @@ function CustomerDashboard() {
     }
   }
 
-  // Load appointments initially
+  // LOAD APPOINTMENTS WHEN DASHBOARD OPENS
   useEffect(() => {
     load();
   }, []);
 
-  // Enable browser notifications
-  async function enableBrowserNotifications() {
-    if (!('Notification' in window)) {
-      setPermission('unsupported');
-      return;
+  // CHECK EXISTING PUSH SUBSCRIPTION
+  useEffect(() => {
+    let active = true;
+
+    async function checkPushSubscription() {
+      try {
+        if (
+          !('serviceWorker' in navigator) ||
+          !('PushManager' in window) ||
+          !('Notification' in window)
+        ) {
+          return;
+        }
+
+        const token = sessionStorage.getItem('qp_token');
+
+        if (!token || Notification.permission !== 'granted') {
+          return;
+        }
+
+        const registration =
+          await navigator.serviceWorker.register('/sw.js');
+
+        await navigator.serviceWorker.ready;
+
+        const subscription =
+          await registration.pushManager.getSubscription();
+
+        if (!subscription || !active) {
+          return;
+        }
+
+        await api.post(
+          '/notifications/subscribe',
+          subscription.toJSON()
+        );
+
+        if (active) {
+          setPushEnabled(true);
+          setPermission(Notification.permission);
+        }
+      } catch (error) {
+        console.error(
+          'Push subscription check failed:',
+          error
+        );
+      }
     }
 
+    checkPushSubscription();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // ENABLE PUSH NOTIFICATIONS
+  async function enableBrowserNotifications() {
     try {
-      const result = await Notification.requestPermission();
-      setPermission(result);
-    } catch {
-      setError('Could not enable browser notifications.');
+      setError('');
+
+      if (
+        !('serviceWorker' in navigator) ||
+        !('PushManager' in window) ||
+        !('Notification' in window)
+      ) {
+        setError(
+          'Push notifications are not supported in this browser.'
+        );
+        return;
+      }
+
+      // iOS requires an installed Home Screen web app
+      const isIOS = /iphone|ipad|ipod/i.test(
+        navigator.userAgent
+      );
+
+      const isInstalledIOS =
+        window.navigator.standalone === true ||
+        window.matchMedia(
+          '(display-mode: standalone)'
+        ).matches;
+
+      if (isIOS && !isInstalledIOS) {
+        setError(
+          'On iPhone, open QueuePilot in Safari, tap Share, and choose Add to Home Screen. Then open the installed app.'
+        );
+        return;
+      }
+
+      // ASK USER FOR PERMISSION
+      const permissionResult =
+        await Notification.requestPermission();
+
+      setPermission(permissionResult);
+
+      if (permissionResult !== 'granted') {
+        setError(
+          'Notification permission was not granted. Please enable notifications in browser settings.'
+        );
+        return;
+      }
+
+      // REGISTER SERVICE WORKER
+      const registration =
+        await navigator.serviceWorker.register('/sw.js');
+
+      await navigator.serviceWorker.ready;
+
+      // GET VAPID PUBLIC KEY
+      const response = await api.get(
+        '/notifications/public-key'
+      );
+
+      const publicKey = response.data.publicKey;
+
+      if (!publicKey) {
+        setError(
+          'VAPID public key is missing on the server.'
+        );
+        return;
+      }
+
+      // CONVERT VAPID KEY
+      const normalizedKey = publicKey
+        .replace(/-/g, '+')
+        .replace(/_/g, '/');
+
+      const paddedKey = normalizedKey.padEnd(
+        normalizedKey.length +
+          (4 - normalizedKey.length % 4) % 4,
+        '='
+      );
+
+      const applicationServerKey = Uint8Array.from(
+        atob(paddedKey),
+        c => c.charCodeAt(0)
+      );
+
+      // GET OR CREATE PUSH SUBSCRIPTION
+      let subscription =
+        await registration.pushManager.getSubscription();
+
+      if (!subscription) {
+        subscription =
+          await registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey
+          });
+      }
+
+      // SAVE SUBSCRIPTION IN BACKEND
+      await api.post(
+        '/notifications/subscribe',
+        subscription.toJSON()
+      );
+
+      setPushEnabled(true);
+      setPermission('granted');
+      setError('');
+
+      alert('QueuePilot notifications enabled!');
+
+    } catch (error) {
+      console.error('Push notification error:', error);
+
+      setError(
+        error.response?.data?.message ||
+        error.message ||
+        'Unable to enable notifications.'
+      );
     }
   }
 
-  // Listen for real-time updates
+  // SOCKET.IO REAL-TIME UPDATES
   useEffect(() => {
     const token = sessionStorage.getItem('qp_token');
 
     if (!token) return;
 
-    const s = io(SOCKET_URL, {
+    const socket = io(SOCKET_URL, {
       auth: { token }
     });
 
     async function handleAppointmentUpdate(event) {
       const appointments = await load();
 
-      // Notify only when the business calls the customer
-      if (event?.status !== 'called') return;
+      if (event?.status !== 'called') {
+        return;
+      }
 
       const appointment = appointments.find(
         a => String(a._id) === String(event.appointmentId)
@@ -970,48 +1132,45 @@ function CustomerDashboard() {
         time: new Date().toLocaleTimeString()
       };
 
-      // In-app notification
+      // IN-APP NOTIFICATION
       setNotifications(previous => [
         notification,
         ...previous
       ].slice(0, 5));
 
-      // Browser notification
-      if (
-        'Notification' in window &&
-        Notification.permission === 'granted'
-      ) {
-        const browserNotification = new Notification(title, {
-          body: message,
-          icon: '/favicon.ico',
-          tag: String(event.appointmentId)
-        });
-
-        browserNotification.onclick = () => {
-          window.focus();
-          browserNotification.close();
-        };
-      }
+      // Background/browser push is handled by the server
+      // through Web Push and the service worker.
     }
 
-    s.on('appointment-updated', handleAppointmentUpdate);
+    socket.on(
+      'appointment-updated',
+      handleAppointmentUpdate
+    );
 
-    s.on('queue-updated', load);
+    socket.on('queue-updated', load);
 
     return () => {
-      s.off('appointment-updated', handleAppointmentUpdate);
-      s.off('queue-updated', load);
-      s.disconnect();
+      socket.off(
+        'appointment-updated',
+        handleAppointmentUpdate
+      );
+
+      socket.off('queue-updated', load);
+
+      socket.disconnect();
     };
   }, []);
 
-  // Cancel appointment
+  // CANCEL APPOINTMENT
   async function cancel(id) {
     try {
       await api.patch(`/appointments/${id}/cancel`);
       await load();
     } catch (e) {
-      setError(e.response?.data?.message || 'Could not cancel.');
+      setError(
+        e.response?.data?.message ||
+        'Could not cancel appointment.'
+      );
     }
   }
 
@@ -1021,38 +1180,56 @@ function CustomerDashboard() {
       <div className="section-heading">
         <div>
           <span className="eyebrow">CUSTOMER SPACE</span>
-          <h2>Hello, {user?.name || 'there'}</h2>
-          <p>Your appointments and queue status.</p>
+
+          <h2>
+            Hello, {user?.name || 'there'}
+          </h2>
+
+          <p>
+            Your appointments and queue status.
+          </p>
         </div>
 
-        <div style={{
-          display: 'flex',
-          gap: 10,
-          flexWrap: 'wrap'
-        }}>
+        <div
+          style={{
+            display: 'flex',
+            gap: 10,
+            flexWrap: 'wrap'
+          }}
+        >
           <Link to="/" className="button secondary">
             Book a service
           </Link>
 
-          {permission === 'default' && (
-            <button
-              className="button primary"
-              onClick={enableBrowserNotifications}
-            >
-              <Bell size={16} />
-              Enable notifications
-            </button>
+          {!pushEnabled &&
+            permission !== 'denied' &&
+            permission !== 'unsupported' && (
+              <button
+                className="button primary"
+                onClick={enableBrowserNotifications}
+              >
+                <Bell size={16} />
+                Enable notifications
+              </button>
+            )}
+
+          {pushEnabled && (
+            <span className="status serving">
+              Push notifications enabled
+            </span>
           )}
 
-          {permission === 'granted' && (
-            <span className="status serving">
-              Browser notifications enabled
+          {permission === 'denied' && !pushEnabled && (
+            <span className="status">
+              Notifications blocked. Enable them in browser settings.
             </span>
           )}
         </div>
       </div>
 
-      {error && <div className="alert">{error}</div>}
+      {error && (
+        <div className="alert">{error}</div>
+      )}
 
       {/* IN-APP NOTIFICATIONS */}
 
@@ -1073,20 +1250,24 @@ function CustomerDashboard() {
                 background: '#f0fff4'
               }}
             >
-              <div style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                gap: 10
-              }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  gap: 10
+                }}
+              >
                 <strong>{n.title}</strong>
 
                 <button
                   className="text-action"
-                  onClick={() => setNotifications(
-                    previous => previous.filter(
-                      item => item.id !== n.id
+                  onClick={() =>
+                    setNotifications(previous =>
+                      previous.filter(
+                        item => item.id !== n.id
+                      )
                     )
-                  )}
+                  }
                 >
                   Dismiss
                 </button>
@@ -1104,7 +1285,10 @@ function CustomerDashboard() {
 
       {items.length ? (
         items.map(a => (
-          <div className="appointment-card" key={a._id}>
+          <div
+            className="appointment-card"
+            key={a._id}
+          >
             <div>
               <span className="eyebrow">
                 {a.business?.category} · {a.appointmentDate}
@@ -1140,7 +1324,8 @@ function CustomerDashboard() {
       ) : (
         !error && (
           <div className="empty">
-            No appointments yet. <Link to="/">Explore providers</Link>
+            No appointments yet.{' '}
+            <Link to="/">Explore providers</Link>
           </div>
         )
       )}
