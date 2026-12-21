@@ -31,12 +31,16 @@ const businessCategories = [
   'Other'
 ];
 
+// CUSTOMER REGISTRATION VALIDATION
 const registerSchema = z.object({
   name: z.string().trim().min(2).max(80),
   email: z.string().trim().email(),
-  password: z.string().min(8).max(100)
+  password: z.string().min(8).max(100),
+  phone: z.string().trim().min(10).max(20),
+  address: z.string().trim().min(5).max(300)
 });
 
+// BUSINESS OWNER REGISTRATION VALIDATION
 const businessRegisterSchema = z.object({
   name: z.string().trim().min(2).max(80),
   email: z.string().trim().email(),
@@ -53,14 +57,18 @@ const businessRegisterSchema = z.object({
   closingTime: z.string().optional().default('18:00')
 });
 
+// SAFE USER RESPONSE
 const safe = user => ({
   id: user._id,
   name: user.name,
   email: user.email,
+  phone: user.phone || '',
+  address: user.address || '',
   role: user.role,
   business: user.business || null
 });
 
+// JWT TOKEN
 const makeToken = user =>
   jwt.sign(
     { id: user._id },
@@ -83,6 +91,8 @@ router.post('/register', async (req, res, next) => {
     const user = await User.create({
       name: data.name,
       email,
+      phone: data.phone,
+      address: data.address,
       password: await bcrypt.hash(data.password, 12),
       role: 'customer'
     });
@@ -110,7 +120,7 @@ router.post('/register-business', async (req, res, next) => {
       });
     }
 
-    // Create the business profile
+    // Create business profile
     createdBusiness = await Business.create({
       name: data.businessName,
       category: data.category,
@@ -123,7 +133,7 @@ router.post('/register-business', async (req, res, next) => {
     });
 
     try {
-      // Create the business owner account
+      // Create business owner account
       const user = await User.create({
         name: data.name,
         email,
@@ -141,7 +151,7 @@ router.post('/register-business', async (req, res, next) => {
         user: safe(populatedUser)
       });
     } catch (userError) {
-      // Remove the newly created business if owner creation fails
+      // Remove business if owner creation fails
       await Business.findByIdAndDelete(createdBusiness._id);
       throw userError;
     }

@@ -426,10 +426,12 @@ function AuthPage({ mode }) {
   const nav = useNavigate();
 
   const [form, setForm] = useState({
-    name: '',
-    email: '',
-    password: ''
-  });
+  name: '',
+  email: '',
+  phone: '',
+  address: '',
+  password: ''
+});
 
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -509,6 +511,37 @@ function AuthPage({ mode }) {
             placeholder="you@example.com"
           />
         </label>
+        {mode === 'register' && (
+  <>
+    <label>
+      Mobile Number
+      <input
+        name="phone"
+        type="tel"
+        value={form.phone}
+        onChange={change}
+        minLength="10"
+        maxLength="20"
+        required
+        placeholder="Enter your mobile number"
+      />
+    </label>
+
+    <label>
+      Address
+      <textarea
+        name="address"
+        value={form.address}
+        onChange={change}
+        minLength="5"
+        maxLength="300"
+        required
+        rows="3"
+        placeholder="Enter your full address"
+      />
+    </label>
+  </>
+)}
 
         <label>
           Password
@@ -2096,21 +2129,24 @@ async function deleteBusinessImage(imageId) {
         {items.length
           ? <table>
               <thead>
-                <tr>
-                  <th>Token</th>
-                  <th>Customer</th>
-                  <th>Service</th>
-                  <th>Status</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-
+  <tr>
+    <th>Token</th>
+    <th>Customer</th>
+    <th>Phone Number</th>
+    <th>Address</th>
+    <th>Service</th>
+    <th>Status</th>
+    <th>Actions</th>
+  </tr>
+</thead>
               <tbody>
                 {items.map(a => (
                   <tr key={a._id}>
-                    <td><b>#{a.tokenNumber}</b></td>
-                    <td>{a.customer?.name}</td>
-                    <td>{a.service?.name}</td>
+  <td><b>#{a.tokenNumber}</b></td>
+  <td>{a.customer?.name || 'N/A'}</td>
+  <td>{a.customer?.phone || 'N/A'}</td>
+  <td>{a.customer?.address || 'N/A'}</td>
+  <td>{a.service?.name || 'N/A'}</td>
 
                     <td>
                       <span className={`status ${a.status}`}>

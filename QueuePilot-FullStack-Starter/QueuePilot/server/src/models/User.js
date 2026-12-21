@@ -15,6 +15,19 @@ const schema = new mongoose.Schema({
     lowercase: true,
     trim: true
   },
+  phone: {
+  type: String,
+  trim: true,
+  maxlength: 20,
+  default: ''
+},
+
+address: {
+  type: String,
+  trim: true,
+  maxlength: 300,
+  default: ''
+},
 
   password: {
     type: String,

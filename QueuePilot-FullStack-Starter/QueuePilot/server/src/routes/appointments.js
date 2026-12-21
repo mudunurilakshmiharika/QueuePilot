@@ -17,7 +17,7 @@ const router = Router();
 const joins = [
   { path: 'business', select: 'name category address' },
   { path: 'service', select: 'name durationMinutes price' },
-  { path: 'customer', select: 'name email' }
+  { path: 'customer', select: 'name email phone address' }
 ];
 
 // CUSTOMER BOOKING
