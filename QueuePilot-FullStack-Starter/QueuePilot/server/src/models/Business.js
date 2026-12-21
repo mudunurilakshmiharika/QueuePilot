@@ -50,24 +50,6 @@ const schema = new mongoose.Schema({
     default: ''
   },
 
-  // Business photo gallery
-  businessImages: {
-    type: [
-      {
-        url: {
-          type: String,
-          required: true
-        },
-        publicId: {
-          type: String,
-          required: true
-        }
-      }
-    ],
-    default: []
-  },
-
-
   businessImages: {
     type: [
       {
@@ -87,7 +69,6 @@ const schema = new mongoose.Schema({
       message: 'A maximum of 10 business images is allowed.'
     }
   },
-
 
   isActive: {
     type: Boolean,
