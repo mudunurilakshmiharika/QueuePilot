@@ -334,6 +334,7 @@ router.delete(
 );
 
 // Public: get one active business and its active services
+
 router.get('/:id', async (req, res, next) => {
   try {
     const business = await Business.findOne({

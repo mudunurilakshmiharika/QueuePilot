@@ -21,31 +21,26 @@ router.get('/:businessId', async (req, res, next) => {
       .sort({ tokenNumber: 1 })
       .select('tokenNumber status estimatedWaitMinutes service');
 
-    await emitCalled(req, appointment);
-
-res.json({ appointment });
+    res.json({ appointments });
   } catch (e) {
     next(e);
   }
 });
 
-// Emit real-time events and send a push notification when called
+// Emit real-time events and send push notification
 async function emitCalled(req, appointment) {
   const businessId = String(appointment.business);
 
-  // Real-time update for business dashboard and public queue
   req.io?.to(`business:${businessId}`).emit('queue-updated', {
     businessId,
     reason: 'status-changed'
   });
 
-  // Real-time update for the customer
   req.io?.to(`user:${appointment.customer}`).emit('appointment-updated', {
     appointmentId: appointment._id,
     status: 'called'
   });
 
-  // Background push notification
   try {
     await sendPushToUser(appointment.customer, {
       title: 'Your turn is here!',
@@ -80,7 +75,7 @@ router.patch(
 
       if (
         req.user.role === 'business_admin' &&
-        String(req.user.business?._id) !== String(appointment.business)
+        String(req.user.business?._id || req.user.business) !== String(appointment.business)
       ) {
         return res.status(403).json({
           message: 'This is not your business.'
@@ -93,7 +88,6 @@ router.patch(
       const businessId = String(appointment.business);
 
       if (status === 'called') {
-        // This sends both Socket.IO events and the push notification
         await emitCalled(req, appointment);
       } else {
         req.io?.to(`business:${businessId}`).emit('queue-updated', {
@@ -114,7 +108,7 @@ router.patch(
   }
 );
 
-// Call the next waiting customer
+// Call next waiting customer
 router.post(
   '/:businessId/next',
   protect,
@@ -123,7 +117,7 @@ router.post(
     try {
       if (
         req.user.role === 'business_admin' &&
-        String(req.user.business?._id) !== req.params.businessId
+        String(req.user.business?._id || req.user.business) !== req.params.businessId
       ) {
         return res.status(403).json({
           message: 'This is not your business.'
@@ -145,7 +139,6 @@ router.post(
       appointment.status = 'called';
       await appointment.save();
 
-      // Sends Socket.IO events and push notification
       await emitCalled(req, appointment);
 
       res.json({ appointment });
