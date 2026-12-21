@@ -34,7 +34,7 @@ function Shell() {
   return <>
     <header className="topbar">
       <Link to="/" className="brand">
-        <span className="brand-mark">Q</span> QueuePilot
+        <img className="brand-logo" src="/icons/js-monogram.png" alt="JS monogram" /> QueuePilot
       </Link>
 
       <button className="mobile-menu" onClick={() => setMenu(!menu)}>
@@ -608,6 +608,10 @@ function BusinessOwnerRegister() {
     'Mobile Repair',
     'Tailoring & Boutique',
     'Education & Coaching',
+    'Saree Pre Pleating & Box Folding',
+    'Real Estate',
+    'Automy',
+    'Health Insurance',
     'Other'
   ];
 
@@ -873,6 +877,43 @@ function BusinessPage() {
 
         {msg && <div className="success">{msg}</div>}
         {err && <div className="alert">{err}</div>}
+
+        {/* CUSTOMER BUSINESS GALLERY */}
+
+        <section className="customer-business-gallery">
+          <span className="eyebrow">DISCOVER OUR BUSINESS</span>
+
+          <h2>Our Gallery</h2>
+
+          <p>
+            Take a look at our business, facilities and services.
+          </p>
+
+          {data.business.businessImages?.length > 0 ? (
+            <div className="business-gallery">
+              {data.business.businessImages.map(image => (
+                <a
+                  href={image.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="gallery-item"
+                  key={image._id}
+                >
+                  <img
+                    src={image.url}
+                    alt={`${data.business.name} gallery`}
+                    loading="lazy"
+                  />
+                </a>
+              ))}
+            </div>
+          ) : (
+            <div className="empty">
+              Business photos will be available soon.
+            </div>
+          )}
+        </section>
+
       </div>
     </main>
   );
@@ -1341,10 +1382,13 @@ function AdminDashboard() {
   const { user, logout } = useAuth();
   const nav = useNavigate();
 
-  const [items, setItems] = useState([]);
-  const [overview, setOverview] = useState({});
-  const [services, setServices] = useState([]);
+const [items, setItems] = useState([]);
+const [overview, setOverview] = useState({});
+const [services, setServices] = useState([]);
 
+// BUSINESS IMAGE GALLERY STATE
+const [businessImages, setBusinessImages] = useState([]);
+const [imageBusy, setImageBusy] = useState(false);
   const [profile, setProfile] = useState({
     name: '',
     category: 'Other',
@@ -1380,6 +1424,8 @@ function AdminDashboard() {
       setServices(c.data.services || []);
 
       const p = d.data.business || {};
+
+      setBusinessImages(p.businessImages || []);
 
       setProfile({
         name: p.name || '',
@@ -1461,6 +1507,75 @@ function AdminDashboard() {
       );
     }
   }
+
+// UPLOAD BUSINESS IMAGES
+async function uploadBusinessImages(e) {
+  const files = Array.from(e.target.files || []);
+
+  if (!files.length) return;
+
+  if (businessImages.length + files.length > 10) {
+    setError('You can upload a maximum of 10 images.');
+    e.target.value = '';
+    return;
+  }
+
+  const formData = new FormData();
+
+  files.forEach(file => {
+    formData.append('images', file);
+  });
+
+  setImageBusy(true);
+  setError('');
+  setNotice('');
+
+  try {
+    const response = await api.post(
+      '/businesses/mine/images',
+      formData
+    );
+
+    setBusinessImages(response.data.businessImages || []);
+
+    setNotice('Business images uploaded successfully.');
+  } catch (e) {
+    setError(
+      e.response?.data?.message ||
+      'Could not upload business images.'
+    );
+  } finally {
+    setImageBusy(false);
+    e.target.value = '';
+  }
+}
+
+// DELETE BUSINESS IMAGE
+async function deleteBusinessImage(imageId) {
+  const confirmed = window.confirm(
+    'Are you sure you want to delete this business image?'
+  );
+
+  if (!confirmed) return;
+
+  setError('');
+  setNotice('');
+
+  try {
+    const response = await api.delete(
+      `/businesses/mine/images/${imageId}`
+    );
+
+    setBusinessImages(response.data.businessImages || []);
+
+    setNotice('Business image deleted successfully.');
+  } catch (e) {
+    setError(
+      e.response?.data?.message ||
+      'Could not delete business image.'
+    );
+  }
+}
 
   // DELETE BUSINESS ACCOUNT
 
@@ -1591,6 +1706,10 @@ function AdminDashboard() {
     'Mobile Repair',
     'Tailoring & Boutique',
     'Education & Coaching',
+    'Saree Pre Pleating & Box Folding',
+    'Real Estate',
+    'Automy',
+    'Health Insurance',
     'Other'
   ];
 
@@ -1759,6 +1878,65 @@ function AdminDashboard() {
           </button>
         </div>
       </section>
+      
+      {/* BUSINESS PHOTO GALLERY */}
+
+      <section className="owner-panel">
+        <div className="owner-panel-heading">
+          <div>
+            <span className="eyebrow">BUSINESS PHOTO GALLERY</span>
+            <h3>Showcase your business</h3>
+            <p>
+              Upload photos of your business, interiors, facilities
+              and services for customers to explore.
+            </p>
+          </div>
+        </div>
+
+        <div className="business-upload-area">
+          <label className="button primary upload-label">
+            {imageBusy ? 'Uploading images...' : '＋ Upload business images'}
+
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              multiple
+              disabled={imageBusy || businessImages.length >= 10}
+              onChange={uploadBusinessImages}
+              hidden
+            />
+          </label>
+
+          <small>
+            JPG, PNG or WEBP · Maximum 5 MB per image · Up to 10 images
+          </small>
+        </div>
+
+        {businessImages.length > 0 ? (
+          <div className="business-gallery owner-gallery">
+            {businessImages.map(image => (
+              <div className="gallery-item" key={image._id}>
+                <img src={image.url} alt="Business gallery" />
+
+                <button
+                  type="button"
+                  className="gallery-delete"
+                  disabled={imageBusy}
+                  onClick={() => deleteBusinessImage(image._id)}
+                >
+                  Delete
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="empty">
+            No business photos uploaded yet. Upload your first photo
+            to showcase your business.
+          </div>
+        )}
+      </section>
+
 
       {/* SERVICE MANAGEMENT */}
 

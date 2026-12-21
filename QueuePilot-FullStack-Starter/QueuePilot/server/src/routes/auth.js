@@ -24,6 +24,10 @@ const businessCategories = [
   'Mobile Repair',
   'Tailoring & Boutique',
   'Education & Coaching',
+  'Saree Pre Pleating & Box Folding',
+  'Real Estate',
+  'Automy',
+  'Health Insurance',
   'Other'
 ];
 

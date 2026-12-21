@@ -1,4 +1,6 @@
 
+import multer from 'multer';
+import cloudinary from '../config/cloudinary.js';
 import { Router } from 'express';
 
 import Business from '../models/Business.js';
@@ -11,6 +13,47 @@ import {
 } from '../middleware/auth.js';
 
 const router = Router();
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 5 * 1024 * 1024,
+    files: 10
+  },
+  fileFilter: (req, file, cb) => {
+    const allowedTypes = [
+      'image/jpeg',
+      'image/png',
+      'image/webp'
+    ];
+
+    if (!allowedTypes.includes(file.mimetype)) {
+      return cb(
+        new Error('Only JPG, PNG and WEBP images are allowed.')
+      );
+    }
+
+    cb(null, true);
+  }
+});
+
+function uploadToCloudinary(buffer) {
+  return new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      {
+        folder: 'queuepilot/business-images',
+        resource_type: 'image'
+      },
+      (error, result) => {
+        if (error) return reject(error);
+        resolve(result);
+      }
+    );
+
+    stream.end(buffer);
+  });
+}
+
 
 // Public: list active businesses
 router.get('/', async (req, res, next) => {
@@ -108,6 +151,125 @@ router.patch(
       res.json({
         business,
         message: 'Business profile updated.'
+      });
+    } catch (e) {
+      next(e);
+    }
+  }
+);
+
+// Owner: upload business gallery images
+router.post(
+  '/mine/images',
+  protect,
+  allowRoles('business_admin'),
+  upload.array('images', 10),
+  async (req, res, next) => {
+    const uploaded = [];
+
+    try {
+      const businessId =
+        req.user.business?._id || req.user.business;
+
+      if (!businessId) {
+        return res.status(400).json({
+          message: 'Your account is not linked to a business.'
+        });
+      }
+
+      if (!req.files?.length) {
+        return res.status(400).json({
+          message: 'Please select at least one image.'
+        });
+      }
+
+      const business = await Business.findOne({
+        _id: businessId,
+        isActive: true
+      });
+
+      if (!business) {
+        return res.status(404).json({
+          message: 'Active business not found.'
+        });
+      }
+
+      if (business.businessImages.length + req.files.length > 10) {
+        return res.status(400).json({
+          message: 'A maximum of 10 business images is allowed.'
+        });
+      }
+
+      for (const file of req.files) {
+        const result = await uploadToCloudinary(file.buffer);
+
+        uploaded.push({
+          url: result.secure_url,
+          publicId: result.public_id
+        });
+      }
+
+      business.businessImages.push(...uploaded);
+
+      await business.save();
+
+      res.status(201).json({
+        message: 'Business images uploaded successfully.',
+        businessImages: business.businessImages
+      });
+    } catch (e) {
+      // Clean up Cloudinary uploads if saving the business fails.
+      await Promise.allSettled(
+        uploaded.map(image =>
+          cloudinary.uploader.destroy(image.publicId)
+        )
+      );
+
+      next(e);
+    }
+  }
+);
+
+// Owner: delete one of their own business images
+router.delete(
+  '/mine/images/:imageId',
+  protect,
+  allowRoles('business_admin'),
+  async (req, res, next) => {
+    try {
+      const businessId =
+        req.user.business?._id || req.user.business;
+
+      const business = await Business.findOne({
+        _id: businessId,
+        isActive: true
+      });
+
+      if (!business) {
+        return res.status(404).json({
+          message: 'Active business not found.'
+        });
+      }
+
+      const image = business.businessImages.id(
+        req.params.imageId
+      );
+
+      if (!image) {
+        return res.status(404).json({
+          message: 'Business image not found.'
+        });
+      }
+
+      await cloudinary.uploader.destroy(image.publicId);
+
+      image.deleteOne();
+
+      await business.save();
+
+      res.json({
+        message: 'Business image deleted successfully.',
+        businessImages: business.businessImages
       });
     } catch (e) {
       next(e);

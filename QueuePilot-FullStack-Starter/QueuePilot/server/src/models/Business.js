@@ -1,3 +1,4 @@
+
 import mongoose from 'mongoose';
 
 const schema = new mongoose.Schema({
@@ -24,6 +25,10 @@ const schema = new mongoose.Schema({
       'Mobile Repair',
       'Tailoring & Boutique',
       'Education & Coaching',
+      'Saree Pre Pleating & Box Folding',
+      'Real Estate',
+      'Automy',
+      'Health Insurance',
       'Other'
     ],
     default: 'Other'
@@ -44,6 +49,45 @@ const schema = new mongoose.Schema({
     type: String,
     default: ''
   },
+
+  // Business photo gallery
+  businessImages: {
+    type: [
+      {
+        url: {
+          type: String,
+          required: true
+        },
+        publicId: {
+          type: String,
+          required: true
+        }
+      }
+    ],
+    default: []
+  },
+
+
+  businessImages: {
+    type: [
+      {
+        url: {
+          type: String,
+          required: true
+        },
+        publicId: {
+          type: String,
+          required: true
+        }
+      }
+    ],
+    default: [],
+    validate: {
+      validator: images => images.length <= 10,
+      message: 'A maximum of 10 business images is allowed.'
+    }
+  },
+
 
   isActive: {
     type: Boolean,
