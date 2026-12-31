@@ -70,6 +70,19 @@ const schema = new mongoose.Schema({
     }
   },
 
+  // New gallery supports images and videos. No lifetime item-count limit;
+  // uploads are sent in batches to keep each request manageable.
+  businessMedia: {
+    type: [{
+      type: { type: String, enum: ['image', 'video'], required: true },
+      url: { type: String, required: true },
+      publicId: { type: String, required: true },
+      format: { type: String, default: '' },
+      originalName: { type: String, default: '' }
+    }],
+    default: []
+  },
+
   isActive: {
     type: Boolean,
     default: true

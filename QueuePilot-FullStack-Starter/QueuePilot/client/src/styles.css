@@ -368,3 +368,65 @@
     border-radius: 9px;
   }
 }
+
+
+/* Business description translation and mixed photo/video gallery */
+.business-description-block {
+  margin: 22px 0 16px;
+  padding: 18px 20px;
+  border: 1px solid #e9e3dc;
+  border-radius: 13px;
+  background: #fcfaf7;
+}
+.business-description-block h2 {
+  margin: 0 0 9px;
+  font: 700 19px 'Playfair Display', serif;
+}
+.business-description-block > p {
+  color: #655d56;
+  line-height: 1.75;
+  white-space: pre-wrap;
+}
+.description-language-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 13px;
+}
+.description-language-row label { font-size: 12px; font-weight: 700; color: #62594f; }
+.description-language-row select {
+  min-width: 170px;
+  padding: 9px 12px;
+  border: 1px solid #ded6cc;
+  border-radius: 8px;
+  background: white;
+  color: #39332e;
+}
+.description-language-row small, .translation-error { font-size: 12px; color: #806c56; }
+.translation-error { margin: 8px 0 0 !important; color: #a83232 !important; }
+.gallery-item video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #171717;
+}
+.media-type-label {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 1;
+  padding: 4px 7px;
+  border-radius: 5px;
+  background: #25211dcc;
+  color: white;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: .5px;
+}
+@media (max-width: 560px) {
+  .business-description-block { padding: 15px; }
+  .description-language-row { align-items: flex-start; flex-direction: column; }
+  .description-language-row select { width: 100%; }
+}

@@ -16,40 +16,31 @@ const router = Router();
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: {
-    fileSize: 5 * 1024 * 1024,
-    files: 10
-  },
+  // Per-file and per-request safety limits. The gallery itself has no total cap.
+  limits: { fileSize: 100 * 1024 * 1024, files: 10 },
   fileFilter: (req, file, cb) => {
-    const allowedTypes = [
-      'image/jpeg',
-      'image/png',
-      'image/webp'
-    ];
-
-    if (!allowedTypes.includes(file.mimetype)) {
-      return cb(
-        new Error('Only JPG, PNG and WEBP images are allowed.')
-      );
+    const isImage = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.mimetype);
+    const isVideo = ['video/mp4', 'video/webm', 'video/quicktime'].includes(file.mimetype);
+    if (!isImage && !isVideo) {
+      return cb(new Error('Use JPG, PNG, WEBP or GIF images, or MP4, WEBM or MOV videos.'));
     }
-
     cb(null, true);
   }
 });
 
-function uploadToCloudinary(buffer) {
+function uploadMediaToCloudinary(buffer, resourceType) {
   return new Promise((resolve, reject) => {
     const stream = cloudinary.uploader.upload_stream(
       {
-        folder: 'queuepilot/business-images',
-        resource_type: 'image'
+        folder: 'queuepilot/business-media',
+        resource_type: resourceType,
+        ...(resourceType === 'video' ? { chunk_size: 6_000_000 } : {})
       },
       (error, result) => {
         if (error) return reject(error);
         resolve(result);
       }
     );
-
     stream.end(buffer);
   });
 }
@@ -158,124 +149,91 @@ router.patch(
   }
 );
 
-// Owner: upload business gallery images
+// Owner: add business photos and videos. No total gallery item limit.
+// A maximum of 10 files per request prevents oversized multipart requests.
 router.post(
-  '/mine/images',
+  '/mine/media',
   protect,
   allowRoles('business_admin'),
-  upload.array('images', 10),
+  upload.array('media', 10),
   async (req, res, next) => {
     const uploaded = [];
-
     try {
-      const businessId =
-        req.user.business?._id || req.user.business;
+      const businessId = req.user.business?._id || req.user.business;
+      if (!businessId) return res.status(400).json({ message: 'Your account is not linked to a business.' });
+      if (!req.files?.length) return res.status(400).json({ message: 'Please select at least one photo or video.' });
 
-      if (!businessId) {
-        return res.status(400).json({
-          message: 'Your account is not linked to a business.'
-        });
-      }
-
-      if (!req.files?.length) {
-        return res.status(400).json({
-          message: 'Please select at least one image.'
-        });
-      }
-
-      const business = await Business.findOne({
-        _id: businessId,
-        isActive: true
-      });
-
-      if (!business) {
-        return res.status(404).json({
-          message: 'Active business not found.'
-        });
-      }
-
-      if (business.businessImages.length + req.files.length > 10) {
-        return res.status(400).json({
-          message: 'A maximum of 10 business images is allowed.'
-        });
-      }
+      const business = await Business.findOne({ _id: businessId, isActive: true });
+      if (!business) return res.status(404).json({ message: 'Active business not found.' });
 
       for (const file of req.files) {
-        const result = await uploadToCloudinary(file.buffer);
-
+        const mediaType = file.mimetype.startsWith('video/') ? 'video' : 'image';
+        const result = await uploadMediaToCloudinary(file.buffer, mediaType);
         uploaded.push({
+          type: mediaType,
           url: result.secure_url,
-          publicId: result.public_id
+          publicId: result.public_id,
+          format: result.format || '',
+          originalName: file.originalname
         });
       }
 
-      business.businessImages.push(...uploaded);
-
+      business.businessMedia.push(...uploaded);
       await business.save();
-
-      res.status(201).json({
-        message: 'Business images uploaded successfully.',
-        businessImages: business.businessImages
-      });
+      res.status(201).json({ message: 'Business media uploaded successfully.', businessMedia: business.businessMedia });
     } catch (e) {
-      // Clean up Cloudinary uploads if saving the business fails.
-      await Promise.allSettled(
-        uploaded.map(image =>
-          cloudinary.uploader.destroy(image.publicId)
-        )
-      );
-
+      await Promise.allSettled(uploaded.map(item => cloudinary.uploader.destroy(item.publicId, { resource_type: item.type === 'video' ? 'video' : 'image' })));
       next(e);
     }
   }
 );
 
-// Owner: delete one of their own business images
+// Owner: delete one gallery item (photo or video).
 router.delete(
-  '/mine/images/:imageId',
+  '/mine/media/:mediaId',
   protect,
   allowRoles('business_admin'),
   async (req, res, next) => {
     try {
-      const businessId =
-        req.user.business?._id || req.user.business;
+      const businessId = req.user.business?._id || req.user.business;
+      const business = await Business.findOne({ _id: businessId, isActive: true });
+      if (!business) return res.status(404).json({ message: 'Active business not found.' });
+      const media = business.businessMedia.id(req.params.mediaId);
+      if (!media) return res.status(404).json({ message: 'Gallery item not found.' });
 
-      const business = await Business.findOne({
-        _id: businessId,
-        isActive: true
+      await cloudinary.uploader.destroy(media.publicId, {
+        resource_type: media.type === 'video' ? 'video' : 'image'
       });
-
-      if (!business) {
-        return res.status(404).json({
-          message: 'Active business not found.'
-        });
-      }
-
-      const image = business.businessImages.id(
-        req.params.imageId
-      );
-
-      if (!image) {
-        return res.status(404).json({
-          message: 'Business image not found.'
-        });
-      }
-
-      await cloudinary.uploader.destroy(image.publicId);
-
-      image.deleteOne();
-
+      media.deleteOne();
       await business.save();
-
-      res.json({
-        message: 'Business image deleted successfully.',
-        businessImages: business.businessImages
-      });
+      res.json({ message: 'Gallery item deleted successfully.', businessMedia: business.businessMedia });
     } catch (e) {
       next(e);
     }
   }
 );
+
+// Public: translate the business description from English on demand.
+router.post('/:id/translate', async (req, res, next) => {
+  try {
+    const language = String(req.body.language || '').toLowerCase();
+    const supported = ['hi', 'te', 'ta', 'kn', 'ml', 'bn', 'mr', 'gu', 'pa', 'ur', 'fr', 'es', 'de', 'it', 'pt', 'ar', 'zh', 'ja', 'ko', 'ru'];
+    if (!supported.includes(language)) return res.status(400).json({ message: 'Unsupported target language.' });
+    const business = await Business.findOne({ _id: req.params.id, isActive: true }).select('description');
+    if (!business) return res.status(404).json({ message: 'Business not found.' });
+    if (!business.description) return res.json({ translatedText: '' });
+
+    const params = new URLSearchParams({ q: business.description, langpair: `en|${language}` });
+    const response = await fetch(`https://api.mymemory.translated.net/get?${params.toString()}`);
+    if (!response.ok) throw new Error('Translation service is temporarily unavailable.');
+    const result = await response.json();
+    const translatedText = result.responseData?.translatedText;
+    if (!translatedText) throw new Error('Could not translate this description right now.');
+    res.json({ translatedText });
+  } catch (e) {
+    res.status(502).json({ message: e.message || 'Translation service is unavailable.' });
+  }
+});
 
 // Owner: delete owner login and deactivate business/services.
 // Business, service and appointment history are preserved.

@@ -810,8 +810,14 @@ function BusinessPage() {
   const [date, setDate] = useState(new Date().toLocaleDateString('en-CA'));
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const [language, setLanguage] = useState('en');
+  const [translatedDescription, setTranslatedDescription] = useState('');
+  const [translationBusy, setTranslationBusy] = useState(false);
+  const [translationError, setTranslationError] = useState('');
 
   useEffect(() => {
+    setLanguage('en');
+    setTranslatedDescription('');
     api.get(`/businesses/${id}`)
       .then(r => {
         setData(r.data);
@@ -852,6 +858,26 @@ function BusinessPage() {
     }
   }
 
+  async function changeDescriptionLanguage(nextLanguage) {
+    setLanguage(nextLanguage);
+    setTranslationError('');
+    if (nextLanguage === 'en') {
+      setTranslatedDescription('');
+      return;
+    }
+    setTranslationBusy(true);
+    try {
+      const response = await api.post(`/businesses/${id}/translate`, { language: nextLanguage });
+      setTranslatedDescription(response.data.translatedText || '');
+    } catch (e) {
+      setTranslationError(e.response?.data?.message || 'Translation is temporarily unavailable.');
+      setLanguage('en');
+      setTranslatedDescription('');
+    } finally {
+      setTranslationBusy(false);
+    }
+  }
+
   if (!data) {
     return <main className="section">{err || 'Loading provider…'}</main>;
   }
@@ -865,7 +891,43 @@ function BusinessPage() {
 
         <h1>{data.business.name}</h1>
 
-        <p>{data.business.description}</p>
+        <section className="business-description-block">
+          <h2>About this business</h2>
+          <p>{language === 'en' ? data.business.description : (translatedDescription || data.business.description)}</p>
+          <div className="description-language-row">
+            <label htmlFor="business-description-language">Translate description</label>
+            <select
+              id="business-description-language"
+              value={language}
+              onChange={e => changeDescriptionLanguage(e.target.value)}
+              disabled={translationBusy}
+            >
+              <option value="en">English (original)</option>
+              <option value="hi">हिन्दी</option>
+              <option value="te">తెలుగు</option>
+              <option value="ta">தமிழ்</option>
+              <option value="kn">ಕನ್ನಡ</option>
+              <option value="ml">മലയാളം</option>
+              <option value="bn">বাংলা</option>
+              <option value="mr">मराठी</option>
+              <option value="gu">ગુજરાતી</option>
+              <option value="pa">ਪੰਜਾਬੀ</option>
+              <option value="ur">اردو</option>
+              <option value="fr">Français</option>
+              <option value="es">Español</option>
+              <option value="de">Deutsch</option>
+              <option value="it">Italiano</option>
+              <option value="pt">Português</option>
+              <option value="ar">العربية</option>
+              <option value="zh">中文</option>
+              <option value="ja">日本語</option>
+              <option value="ko">한국어</option>
+              <option value="ru">Русский</option>
+            </select>
+            {translationBusy && <small>Translating…</small>}
+          </div>
+          {translationError && <p className="translation-error">{translationError}</p>}
+        </section>
         <p className="muted">{data.business.address}</p>
 
         <h3>Available services</h3>
@@ -922,28 +984,26 @@ function BusinessPage() {
             Take a look at our business, facilities and services.
           </p>
 
-          {data.business.businessImages?.length > 0 ? (
+          {((data.business.businessMedia || []).length + (data.business.businessImages || []).length) > 0 ? (
             <div className="business-gallery">
-              {data.business.businessImages.map(image => (
-                <a
-                  href={image.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="gallery-item"
-                  key={image._id}
-                >
-                  <img
-                    src={image.url}
-                    alt={`${data.business.name} gallery`}
-                    loading="lazy"
-                  />
+              {(data.business.businessMedia || []).map(media => (
+                <a href={media.url} target="_blank" rel="noopener noreferrer" className="gallery-item" key={media._id}>
+                  {media.type === 'video' ? (
+                    <video src={media.url} controls preload="metadata" aria-label={`${data.business.name} business video`} />
+                  ) : (
+                    <img src={media.url} alt={`${data.business.name} gallery`} loading="lazy" />
+                  )}
+                  {media.type === 'video' && <span className="media-type-label">VIDEO</span>}
+                </a>
+              ))}
+              {(data.business.businessImages || []).map(image => (
+                <a href={image.url} target="_blank" rel="noopener noreferrer" className="gallery-item" key={image._id}>
+                  <img src={image.url} alt={`${data.business.name} gallery`} loading="lazy" />
                 </a>
               ))}
             </div>
           ) : (
-            <div className="empty">
-              Business photos will be available soon.
-            </div>
+            <div className="empty">Business photos and videos will be available soon.</div>
           )}
         </section>
 
@@ -1419,9 +1479,9 @@ const [items, setItems] = useState([]);
 const [overview, setOverview] = useState({});
 const [services, setServices] = useState([]);
 
-// BUSINESS IMAGE GALLERY STATE
-const [businessImages, setBusinessImages] = useState([]);
-const [imageBusy, setImageBusy] = useState(false);
+// Business gallery supports an unlimited total number of photos/videos.
+const [businessMedia, setBusinessMedia] = useState([]);
+const [mediaBusy, setMediaBusy] = useState(false);
   const [profile, setProfile] = useState({
     name: '',
     category: 'Other',
@@ -1458,7 +1518,7 @@ const [imageBusy, setImageBusy] = useState(false);
 
       const p = d.data.business || {};
 
-      setBusinessImages(p.businessImages || []);
+      setBusinessMedia(p.businessMedia || []);
 
       setProfile({
         name: p.name || '',
@@ -1541,72 +1601,42 @@ const [imageBusy, setImageBusy] = useState(false);
     }
   }
 
-// UPLOAD BUSINESS IMAGES
-async function uploadBusinessImages(e) {
+// Upload photos/videos in batches of up to 10 files per request.
+async function uploadBusinessMedia(e) {
   const files = Array.from(e.target.files || []);
-
   if (!files.length) return;
-
-  if (businessImages.length + files.length > 10) {
-    setError('You can upload a maximum of 10 images.');
-    e.target.value = '';
-    return;
-  }
-
-  const formData = new FormData();
-
-  files.forEach(file => {
-    formData.append('images', file);
-  });
-
-  setImageBusy(true);
+  setMediaBusy(true);
   setError('');
   setNotice('');
-
   try {
-    const response = await api.post(
-      '/businesses/mine/images',
-      formData
-    );
-
-    setBusinessImages(response.data.businessImages || []);
-
-    setNotice('Business images uploaded successfully.');
+    const batchSize = 10;
+    for (let index = 0; index < files.length; index += batchSize) {
+      const formData = new FormData();
+      files.slice(index, index + batchSize).forEach(file => formData.append('media', file));
+      const response = await api.post('/businesses/mine/media', formData);
+      setBusinessMedia(response.data.businessMedia || []);
+    }
+    setNotice(`${files.length} gallery file(s) uploaded successfully.`);
   } catch (e) {
-    setError(
-      e.response?.data?.message ||
-      'Could not upload business images.'
-    );
+    setError(e.response?.data?.message || 'Could not upload the selected photos/videos.');
+    await load();
   } finally {
-    setImageBusy(false);
+    setMediaBusy(false);
     e.target.value = '';
   }
 }
 
-// DELETE BUSINESS IMAGE
-async function deleteBusinessImage(imageId) {
-  const confirmed = window.confirm(
-    'Are you sure you want to delete this business image?'
-  );
-
+async function deleteBusinessMedia(mediaId) {
+  const confirmed = window.confirm('Are you sure you want to delete this gallery item?');
   if (!confirmed) return;
-
   setError('');
   setNotice('');
-
   try {
-    const response = await api.delete(
-      `/businesses/mine/images/${imageId}`
-    );
-
-    setBusinessImages(response.data.businessImages || []);
-
-    setNotice('Business image deleted successfully.');
+    const response = await api.delete(`/businesses/mine/media/${mediaId}`);
+    setBusinessMedia(response.data.businessMedia || []);
+    setNotice('Gallery item deleted successfully.');
   } catch (e) {
-    setError(
-      e.response?.data?.message ||
-      'Could not delete business image.'
-    );
+    setError(e.response?.data?.message || 'Could not delete this gallery item.');
   }
 }
 
@@ -1912,61 +1942,45 @@ async function deleteBusinessImage(imageId) {
         </div>
       </section>
       
-      {/* BUSINESS PHOTO GALLERY */}
-
+      {/* BUSINESS PHOTO AND VIDEO GALLERY */}
       <section className="owner-panel">
         <div className="owner-panel-heading">
           <div>
-            <span className="eyebrow">BUSINESS PHOTO GALLERY</span>
+            <span className="eyebrow">BUSINESS MEDIA GALLERY</span>
             <h3>Showcase your business</h3>
-            <p>
-              Upload photos of your business, interiors, facilities
-              and services for customers to explore.
-            </p>
+            <p>Upload as many photos and videos as you need. Files are added in batches; there is no total gallery item limit.</p>
           </div>
         </div>
-
         <div className="business-upload-area">
           <label className="button primary upload-label">
-            {imageBusy ? 'Uploading images...' : '＋ Upload business images'}
-
+            {mediaBusy ? 'Uploading media…' : '＋ Upload photos and videos'}
             <input
               type="file"
-              accept="image/jpeg,image/png,image/webp"
+              accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime"
               multiple
-              disabled={imageBusy || businessImages.length >= 10}
-              onChange={uploadBusinessImages}
+              disabled={mediaBusy}
+              onChange={uploadBusinessMedia}
               hidden
             />
           </label>
-
-          <small>
-            JPG, PNG or WEBP · Maximum 5 MB per image · Up to 10 images
-          </small>
+          <small>Images: JPG, PNG, WEBP, GIF · Videos: MP4, WEBM, MOV · Maximum 100 MB per file · 10 files per request</small>
         </div>
-
-        {businessImages.length > 0 ? (
+        {businessMedia.length > 0 ? (
           <div className="business-gallery owner-gallery">
-            {businessImages.map(image => (
-              <div className="gallery-item" key={image._id}>
-                <img src={image.url} alt="Business gallery" />
-
-                <button
-                  type="button"
-                  className="gallery-delete"
-                  disabled={imageBusy}
-                  onClick={() => deleteBusinessImage(image._id)}
-                >
-                  Delete
-                </button>
+            {businessMedia.map(media => (
+              <div className="gallery-item" key={media._id}>
+                {media.type === 'video' ? (
+                  <video src={media.url} controls preload="metadata" />
+                ) : (
+                  <img src={media.url} alt="Business gallery" />
+                )}
+                <span className="media-type-label">{media.type === 'video' ? 'VIDEO' : 'PHOTO'}</span>
+                <button type="button" className="gallery-delete" disabled={mediaBusy} onClick={() => deleteBusinessMedia(media._id)}>Delete</button>
               </div>
             ))}
           </div>
         ) : (
-          <div className="empty">
-            No business photos uploaded yet. Upload your first photo
-            to showcase your business.
-          </div>
+          <div className="empty">No business photos or videos uploaded yet.</div>
         )}
       </section>
 
